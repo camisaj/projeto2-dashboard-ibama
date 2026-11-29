@@ -173,11 +173,11 @@ echarts4rOutput("autos_ano")
 |:-----------|:------------------------|
 | Data | Dia da autuação, de 1996 a novembro de 2026 |
 | Ano | Ano da autuação |
-| Empresa | CNPJ básico (8 primeiros dígitos), que junta matriz e filiais |
+| Empresa | CNPJ |
 | Região | Região do país |
 | UF | Estado da autuação |
 | Município | Município da autuação |
-| Tipo de infração | Flora, fauna, pesca, cadastro e administração, controle, qualidade e licenciamento, e outras (inclui não informado) |
+| Tipo de infração | Flora, fauna, pesca, cadastro e administração, controle, qualidade e licenciamento, e outras |
 | Valor | Soma das multas do dia, em R$ |
 | Tempo desde a última autuação | Primeira autuação, até 1 ano, de 1 a 3 anos ou mais de 3 anos |
 | Autos | Número de autos contra empresas por ano |
