@@ -1,0 +1,618 @@
+---
+title: "Autuações ambientais do IBAMA (1996 a 2026)"
+format:
+  dashboard:
+    theme:
+      - cosmo
+      - estilo.scss
+    orientation: columns
+    expandable: true
+    scrolling: false
+    nav-buttons:
+      - icon: database
+        href: https://dadosabertos.ibama.gov.br/
+      - icon: github
+        href: https://github.com/camisaj
+server: shiny
+---
+
+```{r}
+#| context: setup
+library(shiny)
+library(dplyr)
+library(ggplot2)
+library(ggiraph)
+library(plotly)
+library(echarts4r)
+library(sf)
+library(bslib)
+library(bsicons)
+library(knitr)
+
+arquivo = readRDS("dados_dashboard.rds")
+dados = arquivo$dados
+uf = arquivo$uf
+autos_ano = arquivo$autos_ano
+
+regioes = levels(dados$REGIAO)
+cores_regiao = setNames(RColorBrewer::brewer.pal(5, "Set2"), regioes)
+tipos = sort(unique(dados$TIPO_INFRACAO))
+cores_tipo = setNames(RColorBrewer::brewer.pal(length(tipos), "Set2"), tipos)
+
+num = function(x) format(round(x), big.mark = ".", decimal.mark = ",", trim = TRUE)
+pct = function(x) paste0(format(round(100 * x, 1), nsmall = 1, decimal.mark = ",", trim = TRUE), "%")
+reais = function(x) {
+  if (x >= 1e9) return(paste0("R$ ", format(round(x / 1e9, 1), decimal.mark = ","), " bi"))
+  if (x >= 1e6) return(paste0("R$ ", format(round(x / 1e6, 1), decimal.mark = ","), " mi"))
+  paste0("R$ ", num(x))
+}
+
+# faixas do mapa
+faixas = function(n) {
+  cortes = unique(round(quantile(n, probs = seq(0, 1, 0.2))))
+  if (length(cortes) < 3) cortes = c(0, max(n))
+  rotulo = paste0(num(head(cortes, -1) + c(0, rep(1, length(cortes) - 2))), " a ", num(tail(cortes, -1)))
+  cut(n, breaks = cortes, include.lowest = TRUE, labels = rotulo)
+}
+
+Tipo = function(id) {
+  selectInput(id, "Tipo de infração:", choices = c("Todos", tipos), selected = "Todos")
+}
+
+Regiao = function(id) {
+  radioButtons(id, "Região:", choices = c("Todas", regioes), selected = "Todas")
+}
+
+Periodo = function(id) {
+  dateRangeInput(id, "Período:",
+                 start = min(dados$DATA), end = max(dados$DATA),
+                 min = min(dados$DATA), max = max(dados$DATA),
+                 format = "dd/mm/yyyy", language = "pt-BR", separator = "a")
+}
+
+# cores do tema
+fundo = "#FFFFFF"
+texto = "#373A3C"
+grade = "#E5E5E5"
+destaque = "#66C2A5"
+cores_grupo = setNames(RColorBrewer::brewer.pal(5, "Set2"),
+                       c("1ª autuação", "Já tinha sido autuada", "Até 1 ano", "De 1 a 3 anos", "Mais de 3 anos"))
+
+tema = theme_minimal(base_size = 14) +
+  theme(text = element_text(color = texto),
+        axis.text = element_text(color = "#6C757D"),
+        panel.grid = element_line(color = grade),
+        plot.background = element_rect(fill = "transparent", color = NA),
+        panel.background = element_rect(fill = "transparent", color = NA),
+        legend.background = element_rect(fill = "transparent", color = NA))
+
+Estilo = function(p) {
+  p |>
+    layout(paper_bgcolor = "rgba(0,0,0,0)", plot_bgcolor = "rgba(0,0,0,0)",
+           font = list(color = texto),
+           xaxis = list(gridcolor = grade, zerolinecolor = grade),
+           yaxis = list(gridcolor = grade, zerolinecolor = grade)) |>
+    config(displaylogo = FALSE)
+}
+
+EstiloE = function(e) {
+  e$x$opts$backgroundColor = "transparent"
+  e
+}
+
+# barras
+Barras = function(d, eixo) {
+  d = d |>
+    group_by(GRUPO) |>
+    summarise(EMPRESAS = n_distinct(ID_EMPRESA), PERCENTUAL = 100 * mean(Y), .groups = "drop")
+  g = ggplot(d, aes(GRUPO, PERCENTUAL)) +
+    geom_col_interactive(aes(tooltip = paste0(GRUPO, "\nEmpresas: ", num(EMPRESAS)),
+                             data_id = GRUPO, fill = GRUPO), show.legend = FALSE) +
+    scale_fill_manual(values = cores_grupo) +
+    geom_text(aes(label = pct(PERCENTUAL / 100)), vjust = -0.4, size = 5, color = texto) +
+    scale_y_continuous(limits = c(0, 100), expand = expansion(mult = c(0, 0.05))) +
+    scale_x_discrete(labels = function(x) stringr::str_wrap(x, 13)) +
+    labs(x = eixo, y = "Reincidência (%)") +
+    tema
+  Renderiza(g, largura = 8, altura = 4.5)
+}
+
+Renderiza = function(ggobj, largura = 7, altura = 4) {
+  girafe(
+    ggobj = ggobj,
+    width_svg = largura,
+    height_svg = altura,
+    bg = "transparent",
+    options = list(
+      opts_hover(css = "stroke-width:2px;stroke:#373A3C;"),
+      opts_tooltip(css = "background-color:white;color:black;font-size:14px;padding:10px;border-radius:10px;border:2px solid;"),
+      opts_zoom(min = 1, max = 5),
+      opts_sizing(rescale = TRUE, width = 1)))
+}
+```
+
+# **SOBRE**
+
+## Coluna1 {width="45%"}
+
+### Linha1 {height="27%"}
+
+::: {.card title="Tema e objetivo"}
+Analiso as autuações ambientais aplicadas pelo IBAMA a empresas. Meu objetivo é mostrar onde, quando e por quais infrações elas acontecem, o valor das multas e como a reincidência varia por região, estado e tempo desde a última autuação.
+:::
+
+### Linha2 {height="39%"}
+
+::: {.card title="Como defino a reincidência"}
+- **Autuação:** cada dia em que uma empresa foi autuada (autos do mesmo dia contam uma vez).
+- **Reincidência:** a mesma empresa, matriz ou filial, é autuada novamente em até 3 anos. Calculo até novembro de 2023.
+- **Tempo desde a última autuação:** tempo entre a autuação anterior da empresa e a atual. Histórico desde 1990.
+:::
+
+### Linha3 {height="34%"}
+
+```{r}
+#| title: Autos contra empresas por ano
+echarts4rOutput("autos_ano")
+```
+
+## Coluna2 {width="55%"}
+
+### Linha1 {height="27%"}
+
+::: {.card title="Base de dados"}
+- **Origem:** Portal de Dados Abertos do IBAMA, autos de infração (arquivo de 27/11/2026).
+- **Recorte:** 170.816 autuações contra empresas, de 1996 a novembro de 2026.
+- **Empresa:** identificada pelo CNPJ.
+:::
+
+### Linha2 {height="73%"}
+
+::: {.card .tabela title="Variáveis utilizadas"}
+| Variável | Descrição |
+|:-----------|:------------------------|
+| Data | Dia da autuação, de 1996 a novembro de 2026 |
+| Ano | Ano da autuação |
+| Empresa | CNPJ básico (8 primeiros dígitos), que junta matriz e filiais |
+| Região | Região do país |
+| UF | Estado da autuação |
+| Município | Município da autuação |
+| Tipo de infração | Flora, fauna, pesca, cadastro e administração, controle, qualidade e licenciamento, e outras (inclui não informado) |
+| Valor | Soma das multas do dia, em R$ |
+| Tempo desde a última autuação | Primeira autuação, até 1 ano, de 1 a 3 anos ou mais de 3 anos |
+| Autos | Número de autos contra empresas por ano |
+| **Reincidência** | Variável resposta: nova autuação em 3 anos (até nov/2023) |
+:::
+
+# **VISÃO GERAL**
+
+## Coluna0 {.sidebar width="22%"}
+
+### ESCOLHA OS PARÂMETROS
+
+```{r}
+Periodo("periodo_apr")
+
+Regiao("regiao_apr")
+
+Tipo("tipo_apr")
+```
+
+## Coluna1 {width="78%"}
+
+### Linha1 {height="28%"}
+
+```{r}
+value_box(title = "Autuações", value = textOutput("vb_autuacoes"),
+          showcase = bs_icon("clipboard-data"), theme = value_box_theme(bg = "#238B45", fg = "#FFFFFF"))
+```
+
+```{r}
+value_box(title = "Empresas autuadas", value = textOutput("vb_empresas"),
+          showcase = bs_icon("building"), theme = value_box_theme(bg = "#238B45", fg = "#FFFFFF"))
+```
+
+```{r}
+value_box(title = "Valor aplicado em multas", value = textOutput("vb_valor"),
+          showcase = bs_icon("cash-stack"), theme = value_box_theme(bg = "#238B45", fg = "#FFFFFF"))
+```
+
+```{r}
+value_box(title = "Reincidência em até 3 anos", value = textOutput("vb_reincidencia"),
+          showcase = bs_icon("arrow-repeat"), theme = value_box_theme(bg = "#238B45", fg = "#FFFFFF"))
+```
+
+### Linha2 {height="72%"}
+
+```{r}
+#| title: Autuações por ano
+echarts4rOutput("total_ano")
+```
+
+```{r}
+#| title: Valor aplicado em multas por ano (R$ milhões)
+echarts4rOutput("valor_ano")
+```
+
+# **PANORAMA**
+
+## Coluna1 {.sidebar width="22%"}
+
+### ESCOLHA OS PARÂMETROS
+
+```{r}
+Periodo("periodo_pan")
+
+Regiao("regiao_pan")
+
+Tipo("tipo_pan")
+```
+
+## Coluna2 {width="40%"}
+
+### Linha1 {height="50%"}
+
+```{r}
+#| title: "Número de autuações por estado"
+girafeOutput("mapa", height = "100%")
+```
+
+### Linha2 {height="50%"}
+
+```{r}
+#| title: "Série temporal de autuações por região"
+echarts4rOutput("serie")
+```
+
+## Coluna3 {width="40%"}
+
+### Linha1 {.tabset height="50%"}
+
+```{r}
+#| title: "Número de infrações por tipo"
+plotlyOutput("tipos")
+```
+
+```{r}
+#| title: "Top 10 municípios"
+girafeOutput("top10", height = "100%")
+```
+
+### Linha2 {height="50%"}
+
+```{r}
+#| title: Valor aplicado por tipo de infração
+girafeOutput("valor_tipo", height = "100%")
+```
+
+# **REINCIDÊNCIA**
+
+## Coluna1 {.sidebar width="22%"}
+
+### ESCOLHA OS PARÂMETROS
+
+```{r}
+Periodo("periodo_rei")
+
+helpText(paste0("Obs.: autuações depois de ", format(max(dados$DATA[!is.na(dados$Y)]), "%d/%m/%Y"),
+                " ainda não completaram 3 anos."))
+
+Regiao("regiao_rei")
+
+Tipo("tipo_rei")
+```
+
+## Coluna2 {width="45%"}
+
+### Linha1 {.tabset height="50%"}
+
+```{r}
+#| title: "1ª autuação (%)"
+girafeOutput("risco_primeira", height = "100%")
+```
+
+```{r}
+#| title: "Tempo desde a última autuação (%)"
+girafeOutput("risco_tempo", height = "100%")
+```
+
+### Linha2 {height="50%"}
+
+```{r}
+#| title: "Reincidência por região e ano (%)"
+echarts4rOutput("barras_regiao")
+```
+
+## Coluna3 {width="35%"}
+
+```{r}
+#| title: "Mapa de calor: reincidência por estado e ano (%)"
+echarts4rOutput("calor")
+```
+
+```{r}
+#| context: server
+
+# filtros entre abas
+abas = c("periodo_apr", "periodo_pan", "periodo_rei")
+datas = reactiveVal(range(dados$DATA))
+
+for (id in abas) local({
+  aba = id
+  observeEvent(input[[aba]], {
+    novo = input[[aba]]
+    if (!identical(as.Date(novo), datas())) {
+      datas(as.Date(novo))
+      for (outra in setdiff(abas, aba)) updateDateRangeInput(session, outra, start = novo[1], end = novo[2])
+    }
+  })
+})
+
+Sincroniza = function(ids, atualiza) {
+  valor = reactiveVal()
+  for (id in ids) local({
+    aba = id
+    observeEvent(input[[aba]], {
+      if (!identical(input[[aba]], valor())) {
+        valor(input[[aba]])
+        for (outra in setdiff(ids, aba)) atualiza(session, outra, selected = input[[aba]])
+      }
+    }, ignoreInit = TRUE)
+  })
+}
+
+Sincroniza(c("regiao_apr", "regiao_pan", "regiao_rei"), updateRadioButtons)
+Sincroniza(c("tipo_apr", "tipo_pan", "tipo_rei"), updateSelectInput)
+
+periodo = reactive({
+  p = datas()
+  validate(need(!anyNA(p), "Escolha as duas datas."))
+  validate(need(p[1] <= p[2], "A data inicial precisa ser anterior à final."))
+  d = dados |> filter(DATA >= p[1], DATA <= p[2])
+  validate(need(nrow(d) > 0, "Nenhuma autuação no período."))
+  d
+})
+
+# sobre
+output$autos_ano = renderEcharts4r({
+  autos_ano |>
+    mutate(ANO = as.character(ANO)) |>
+    e_charts(ANO) |>
+    e_line(AUTOS, name = "Autos", symbol = "circle", symbol_size = 5, lineStyle = list(width = 2)) |>
+    e_mark_line(data = list(xAxis = "1996"), symbol = "none", title = "1996",
+                lineStyle = list(type = "dashed", color = texto)) |>
+    e_color(destaque) |>
+    e_tooltip(trigger = "axis") |>
+    e_legend(show = FALSE) |>
+    e_grid(top = 25, bottom = 25, left = 50, right = 20) |>
+    EstiloE()
+})
+
+# apresentação
+regiao_apr = reactive({
+  d = periodo()
+  if (input$regiao_apr != "Todas") d = d |> filter(REGIAO == input$regiao_apr)
+  if (input$tipo_apr != "Todos") d = d |> filter(TIPO_INFRACAO == input$tipo_apr)
+  validate(need(nrow(d) > 0, "Nenhuma autuação com esses filtros."))
+  d
+})
+
+output$vb_autuacoes = renderText(num(nrow(regiao_apr())))
+output$vb_empresas = renderText(num(n_distinct(regiao_apr()$ID_EMPRESA)))
+output$vb_valor = renderText(reais(sum(regiao_apr()$VALOR)))
+output$vb_reincidencia = renderText({
+  y = na.omit(regiao_apr()$Y)
+  validate(need(length(y) > 0, "Sem 3 anos ainda"))
+  pct(mean(y))
+})
+
+output$total_ano = renderEcharts4r({
+  regiao_apr() |>
+    count(ANO, name = "Autuações") |>
+    mutate(ANO = as.character(ANO)) |>
+    e_charts(ANO) |>
+    e_line(Autuações, symbol = "circle", symbol_size = 8,
+           lineStyle = list(width = 3), areaStyle = list(opacity = 0.15)) |>
+    e_color(destaque) |>
+    e_axis_labels(x = "Ano", y = "Autuações") |>
+    e_tooltip(trigger = "axis") |>
+    e_legend(show = FALSE) |>
+    e_toolbox_feature("magicType", type = list("line", "bar")) |>
+    e_toolbox_feature("saveAsImage") |>
+    EstiloE()
+})
+
+output$valor_ano = renderEcharts4r({
+  regiao_apr() |>
+    group_by(ANO) |>
+    summarise(Valor = round(sum(VALOR) / 1e6, 1), .groups = "drop") |>
+    mutate(ANO = as.character(ANO)) |>
+    e_charts(ANO) |>
+    e_bar(Valor, name = "R$ milhões",
+          emphasis = list(itemStyle = list(color = "gray"))) |>
+    e_color(destaque) |>
+    e_axis_labels(x = "Ano", y = "R$ milhões") |>
+    e_tooltip(trigger = "axis") |>
+    e_legend(show = FALSE) |>
+    e_toolbox_feature("saveAsImage") |>
+    EstiloE()
+})
+
+# panorama
+regiao_pan = reactive({
+  d = periodo()
+  if (input$regiao_pan != "Todas") d = d |> filter(REGIAO == input$regiao_pan)
+  if (input$tipo_pan != "Todos") d = d |> filter(TIPO_INFRACAO == input$tipo_pan)
+  validate(need(nrow(d) > 0, "Nenhuma autuação com esses filtros."))
+  d
+})
+
+output$mapa = renderGirafe({
+  contagem = regiao_pan() |> count(UF, name = "N") |> mutate(FAIXA = faixas(N))
+  estados = uf
+  if (input$regiao_pan != "Todas") estados = estados |> filter(REGIAO == input$regiao_pan)
+  mapa = estados |>
+    left_join(contagem, by = "UF") |>
+    mutate(dica = paste0(ESTADO, ": ", num(coalesce(N, 0L)), " autuações"))
+  g = ggplot(mapa) +
+    geom_sf_interactive(aes(fill = FAIXA, tooltip = dica, data_id = UF), color = fundo) +
+    scale_fill_brewer(name = "Autuações", palette = "BuGn", direction = 1, na.value = "#F0F0F0", na.translate = FALSE) +
+    tema +
+    theme(legend.position = "bottom", axis.text = element_blank(), axis.ticks = element_blank()) +
+    guides(fill = guide_legend(nrow = 2))
+  Renderiza(g, largura = 7, altura = 6)
+})
+
+output$serie = renderEcharts4r({
+  escolhidas = if (input$regiao_pan == "Todas") regioes else input$regiao_pan
+  regiao_pan() |>
+    count(ANO, REGIAO, name = "N") |>
+    right_join(expand.grid(ANO = sort(unique(periodo()$ANO)), REGIAO = escolhidas), by = c("ANO", "REGIAO")) |>
+    mutate(N = coalesce(N, 0L), REGIAO = factor(REGIAO, levels = regioes), ANO = as.character(ANO)) |>
+    arrange(REGIAO, ANO) |>
+    group_by(REGIAO) |>
+    e_charts(ANO) |>
+    e_line(
+      N,
+      symbol = "circle",
+      symbol_size = 6,
+      emphasis = list(
+        focus = "series",
+        lineStyle = list(width = 6))) |>
+    e_color(as.list(unname(cores_regiao[escolhidas]))) |>
+    e_axis_labels(x = "Ano", y = "Autuações") |>
+    e_x_axis(type = "category", axisLabel = list(interval = "auto")) |>
+    e_tooltip(trigger = "axis") |>
+    e_legend(top = 0, selectedMode = "multiple") |>
+    e_datazoom(type = "slider", start = 0, end = 100) |>
+    e_toolbox_feature("magicType", type = list("line", "bar")) |>
+    e_toolbox_feature("dataView") |>
+    e_toolbox_feature("saveAsImage") |>
+    EstiloE()
+})
+
+output$tipos = renderPlotly({
+  d = regiao_pan() |> count(TIPO_INFRACAO, name = "N")
+  plot_ly(d, labels = ~TIPO_INFRACAO, values = ~N, type = "pie", hole = 0.5,
+          marker = list(colors = I(unname(cores_tipo[d$TIPO_INFRACAO])),
+                        line = list(color = "white", width = 2)),
+          textinfo = "percent", sort = FALSE,
+          hovertemplate = "%{label}<br>Autuações: %{value}<extra></extra>") |>
+    layout(legend = list(orientation = "h", y = -0.1)) |>
+    Estilo()
+})
+
+output$top10 = renderGirafe({
+  d = regiao_pan() |>
+    count(MUNICIPIO, UF, REGIAO, name = "N") |>
+    slice_max(N, n = 10, with_ties = FALSE) |>
+    mutate(nome = paste0(tools::toTitleCase(tolower(MUNICIPIO)), " (", UF, ")"))
+  g = ggplot(d, aes(N, reorder(nome, N))) +
+    geom_col_interactive(aes(tooltip = paste0(nome, "\nAutuações: ", num(N)), data_id = nome, fill = REGIAO)) +
+    scale_fill_manual("Região", values = cores_regiao) +
+    labs(x = "Autuações", y = NULL) +
+    tema +
+    theme(legend.position = "bottom")
+  Renderiza(g, largura = 7, altura = 5)
+})
+
+output$valor_tipo = renderGirafe({
+  d = regiao_pan() |>
+    group_by(TIPO_INFRACAO) |>
+    summarise(milhoes = sum(VALOR) / 1e6, mediana = median(VALOR), N = n(), .groups = "drop") |>
+    mutate(valor = format(round(milhoes, 1), nsmall = 1, big.mark = ".", decimal.mark = ",", trim = TRUE))
+  g = ggplot(d, aes(milhoes, reorder(TIPO_INFRACAO, milhoes))) +
+    geom_col_interactive(aes(tooltip = paste0(TIPO_INFRACAO, "\nValor: R$ ", valor, " mi",
+                                              "\nAutuações: ", num(N), "\nMediana da multa: R$ ", num(mediana)),
+                             data_id = TIPO_INFRACAO, fill = TIPO_INFRACAO), show.legend = FALSE) +
+    scale_fill_manual(values = cores_tipo) +
+    scale_y_discrete(labels = function(x) stringr::str_wrap(x, 22)) +
+    scale_x_continuous(labels = function(x) format(x, big.mark = ".", decimal.mark = ",", trim = TRUE)) +
+    labs(x = "R$ milhões", y = NULL) +
+    tema
+  Renderiza(g, largura = 7, altura = 5)
+})
+
+# reincidência
+regiao_rei = reactive({
+  d = periodo()
+  if (input$regiao_rei != "Todas") d = d |> filter(REGIAO == input$regiao_rei)
+  if (input$tipo_rei != "Todos") d = d |> filter(TIPO_INFRACAO == input$tipo_rei)
+  d = d |> filter(!is.na(Y))
+  validate(need(nrow(d) > 0, "A reincidência só é calculada até novembro de 2023. Escolha um período anterior."))
+  d
+})
+
+output$risco_primeira = renderGirafe({
+  rotulos = c("1ª autuação", "Já tinha sido autuada")
+  d = regiao_rei() |>
+    mutate(GRUPO = factor(ifelse(TEMPO_ULT == "Primeira autuação", rotulos[1], rotulos[2]), levels = rotulos))
+  Barras(d, "Situação nesta autuação")
+})
+
+output$risco_tempo = renderGirafe({
+  d = regiao_rei() |>
+    filter(TEMPO_ULT != "Primeira autuação") |>
+    mutate(GRUPO = droplevels(TEMPO_ULT))
+  validate(need(nrow(d) > 0, "Nenhuma empresa já autuada antes nesses filtros."))
+  Barras(d, "Tempo desde a última autuação")
+})
+
+output$barras_regiao = renderEcharts4r({
+  escolhidas = if (input$regiao_rei == "Todas") regioes else input$regiao_rei
+  regiao_rei() |>
+    mutate(REGIAO = factor(REGIAO, levels = escolhidas)) |>
+    group_by(ANO, REGIAO, .drop = FALSE) |>
+    summarise(Percentual = round(100 * mean(Y), 1), .groups = "drop") |>
+    mutate(Percentual = coalesce(Percentual, 0), ANO = as.character(ANO)) |>
+    arrange(ANO, REGIAO) |>
+    group_by(ANO) |>
+    e_charts(REGIAO, timeline = TRUE) |>
+    e_bar(Percentual, name = "Reincidência", colorBy = "data",
+          emphasis = list(itemStyle = list(color = "gray"))) |>
+    e_color(as.list(unname(cores_regiao[escolhidas]))) |>
+    e_axis_labels(x = "Região", y = "Reincidência (%)") |>
+    e_y_axis(max = 100) |>
+    e_x_axis(axisLabel = list(interval = 0)) |>
+    e_tooltip(trigger = "item") |>
+    e_legend(show = FALSE) |>
+    e_timeline_opts(autoPlay = TRUE, playInterval = 3000, loop = TRUE) |>
+    e_grid(bottom = 100) |>
+    EstiloE()
+})
+
+output$calor = renderEcharts4r({
+  estados = uf |> sf::st_drop_geometry()
+  if (input$regiao_rei != "Todas") estados = estados |> filter(REGIAO == input$regiao_rei)
+  ordem = estados |> arrange(REGIAO, UF) |> pull(UF)
+  d = regiao_rei() |>
+    group_by(ANO, UF) |>
+    summarise(N = n(), Percentual = round(100 * mean(Y), 1), .groups = "drop")
+  expand.grid(ANO = sort(unique(regiao_rei()$ANO)), UF = ordem, stringsAsFactors = FALSE) |>
+    left_join(d, by = c("ANO", "UF")) |>
+    mutate(ANO = as.character(ANO), UF = factor(UF, levels = ordem)) |>
+    arrange(UF, ANO) |>
+    mutate(UF = as.character(UF)) |>
+    e_charts(ANO) |>
+    e_heatmap(
+      UF,
+      Percentual,
+      name = "Reincidência",
+      itemStyle = list(borderWidth = 1, borderColor = "white"),
+      emphasis = list(itemStyle = list(borderColor = "#111827", borderWidth = 2))) |>
+    e_y_axis(inverse = TRUE, axisLabel = list(interval = 0)) |>
+    e_visual_map(
+      left = "center",
+      type = "continuous",
+      min = 0,
+      max = 100,
+      calculable = TRUE,
+      orient = "horizontal",
+      bottom = 0,
+      inRange = list(color = RColorBrewer::brewer.pal(9, "BuGn"))) |>
+    e_grid(bottom = 90, top = 10, left = 40) |>
+    e_tooltip(trigger = "item", formatter = htmlwidgets::JS(
+      "function(p){ return p.value[1] + ', ' + p.value[0] + '<br>Reincidência: ' + p.value[2] + '%'; }")) |>
+    EstiloE()
+})
+```

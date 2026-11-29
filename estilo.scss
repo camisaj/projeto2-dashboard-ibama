@@ -1,0 +1,52 @@
+/*-- scss:rules --*/
+
+.girafe_container_std {
+  width: 100% !important;
+  height: 100% !important;
+}
+
+.sidebar h3 {
+  font-size: 1rem;
+  font-weight: 600;
+  letter-spacing: 0.05em;
+  color: #2780E3;
+}
+
+.card-header {
+  font-weight: 600;
+}
+
+.bslib-value-box .value-box-value {
+  font-size: 2.2rem !important;
+}
+
+.bslib-sidebar-layout > .sidebar {
+  --bslib-sidebar-bg: #E9ECEF;
+  background-color: #E9ECEF !important;
+}
+
+.card-body ul {
+  margin-bottom: 0;
+}
+
+.tabela table td, .tabela table th {
+  padding: 1px 8px;
+}
+
+.tabela table {
+  margin: 0;
+}
+
+.sidebar .help-block {
+  display: block;
+  font-size: 0.8rem;
+  margin-bottom: 0.75rem;
+}
+
+.input-daterange .input-group-addon,
+.input-daterange .input-group-text {
+  background: transparent !important;
+  border: none !important;
+  padding: 0 8px;
+  color: #6C757D;
+}
