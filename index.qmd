@@ -75,8 +75,6 @@ fundo = "#FFFFFF"
 texto = "#373A3C"
 grade = "#E5E5E5"
 destaque = "#66C2A5"
-cores_grupo = setNames(RColorBrewer::brewer.pal(5, "Set2"),
-                       c("1ª autuação", "Já tinha sido autuada", "Até 1 ano", "De 1 a 3 anos", "Mais de 3 anos"))
 
 tema = theme_minimal(base_size = 14) +
   theme(text = element_text(color = texto),
@@ -98,23 +96,6 @@ Estilo = function(p) {
 EstiloE = function(e) {
   e$x$opts$backgroundColor = "transparent"
   e
-}
-
-# barras
-Barras = function(d, eixo) {
-  d = d |>
-    group_by(GRUPO) |>
-    summarise(EMPRESAS = n_distinct(ID_EMPRESA), PERCENTUAL = 100 * mean(Y), .groups = "drop")
-  g = ggplot(d, aes(GRUPO, PERCENTUAL)) +
-    geom_col_interactive(aes(tooltip = paste0(GRUPO, "\nEmpresas: ", num(EMPRESAS)),
-                             data_id = GRUPO, fill = GRUPO), show.legend = FALSE) +
-    scale_fill_manual(values = cores_grupo) +
-    geom_text(aes(label = pct(PERCENTUAL / 100)), vjust = -0.4, size = 5, color = texto) +
-    scale_y_continuous(limits = c(0, 100), expand = expansion(mult = c(0, 0.05))) +
-    scale_x_discrete(labels = function(x) stringr::str_wrap(x, 13)) +
-    labs(x = eixo, y = "Reincidência (%)") +
-    tema
-  Renderiza(g, largura = 8, altura = 4.5)
 }
 
 Renderiza = function(ggobj, largura = 7, altura = 4) {
@@ -218,7 +199,7 @@ value_box(title = "Valor aplicado em multas", value = textOutput("vb_valor"),
 ```
 
 ```{r}
-value_box(title = "Reincidência em até 3 anos", value = textOutput("vb_reincidencia"),
+value_box(title = "Empresas autuadas mais de uma vez", value = textOutput("vb_reincidencia"),
           showcase = bs_icon("arrow-repeat"), theme = value_box_theme(bg = "#238B45", fg = "#FFFFFF"))
 ```
 
@@ -304,15 +285,10 @@ Tipo("tipo_rei")
 
 ## Coluna2 {width="45%"}
 
-### Linha1 {.tabset height="50%"}
+### Linha1 {height="50%"}
 
 ```{r}
-#| title: "1ª autuação (%)"
-girafeOutput("risco_primeira", height = "100%")
-```
-
-```{r}
-#| title: "Tempo desde a última autuação (%)"
+#| title: "Voltou a ser autuada em até 3 anos? (%)"
 girafeOutput("risco_tempo", height = "100%")
 ```
 
@@ -401,9 +377,8 @@ output$vb_autuacoes = renderText(num(nrow(regiao_apr())))
 output$vb_empresas = renderText(num(n_distinct(regiao_apr()$ID_EMPRESA)))
 output$vb_valor = renderText(reais(sum(regiao_apr()$VALOR)))
 output$vb_reincidencia = renderText({
-  y = na.omit(regiao_apr()$Y)
-  validate(need(length(y) > 0, "Sem 3 anos ainda"))
-  pct(mean(y))
+  n = regiao_apr() |> count(ID_EMPRESA) |> pull(n)
+  pct(mean(n > 1))
 })
 
 output$total_ano = renderEcharts4r({
@@ -534,28 +509,41 @@ output$valor_tipo = renderGirafe({
 })
 
 # reincidência
-regiao_rei = reactive({
+filtro_rei = reactive({
   d = periodo()
   if (input$regiao_rei != "Todas") d = d |> filter(REGIAO == input$regiao_rei)
   if (input$tipo_rei != "Todos") d = d |> filter(TIPO_INFRACAO == input$tipo_rei)
-  d = d |> filter(!is.na(Y))
-  validate(need(nrow(d) > 0, "A reincidência só é calculada até novembro de 2023. Escolha um período anterior."))
+  validate(need(nrow(d) > 0, "Nenhuma autuação com esses filtros."))
   d
 })
 
-output$risco_primeira = renderGirafe({
-  rotulos = c("1ª autuação", "Já tinha sido autuada")
-  d = regiao_rei() |>
-    mutate(GRUPO = factor(ifelse(TEMPO_ULT == "Primeira autuação", rotulos[1], rotulos[2]), levels = rotulos))
-  Barras(d, "Situação nesta autuação")
+regiao_rei = reactive({
+  d = filtro_rei() |> filter(!is.na(Y))
+  validate(need(nrow(d) > 0, "A reincidência só é calculada até novembro de 2023. Escolha um período anterior."))
+  d
 })
 
 output$risco_tempo = renderGirafe({
   d = regiao_rei() |>
     filter(TEMPO_ULT != "Primeira autuação") |>
-    mutate(GRUPO = droplevels(TEMPO_ULT))
+    mutate(GRUPO = droplevels(TEMPO_ULT),
+           SITUACAO = factor(ifelse(Y == 1, "Voltou", "Não voltou"), levels = c("Não voltou", "Voltou"))) |>
+    count(GRUPO, SITUACAO, name = "N") |>
+    group_by(GRUPO) |>
+    mutate(p = N / sum(N)) |>
+    ungroup()
   validate(need(nrow(d) > 0, "Nenhuma empresa já autuada antes nesses filtros."))
-  Barras(d, "Tempo desde a última autuação")
+  g = ggplot(d, aes(GRUPO, p, fill = SITUACAO)) +
+    geom_col_interactive(aes(tooltip = paste0(GRUPO, "\n", SITUACAO, ": ", pct(p), "\nAutuações: ", num(N)),
+                             data_id = paste(GRUPO, SITUACAO)), position = "fill") +
+    geom_text(data = filter(d, SITUACAO == "Voltou"), aes(GRUPO, p / 2, label = pct(p)),
+              inherit.aes = FALSE, size = 5, color = "white") +
+    scale_fill_manual(NULL, values = c("Não voltou" = "#D9D9D9", "Voltou" = destaque)) +
+    scale_y_continuous(labels = function(x) paste0(100 * x, "%"), expand = expansion(mult = c(0, 0.02))) +
+    labs(x = "Tempo desde a última autuação", y = "Autuações (%)") +
+    tema +
+    theme(legend.position = "bottom")
+  Renderiza(g, largura = 8, altura = 4.5)
 })
 
 output$barras_regiao = renderEcharts4r({
