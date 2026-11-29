@@ -22,11 +22,11 @@ A variável resposta é a reincidência, quando a empresa é autuada de novo em 
 
 A aba **Sobre** apresenta o tema, a base e as variáveis.
 
-A aba **Visão geral** tem os totais e a evolução por ano.
+A aba **Visão geral** tem os totais, a parcela de empresas autuadas mais de uma vez e a evolução por ano.
 
 A aba **Panorama** tem o mapa por estado, a série por região, os tipos de infração, os municípios e o valor das multas.
 
-A aba **Reincidência** compara a primeira autuação com as seguintes e mostra a reincidência por tempo, região, estado e ano.
+A aba **Reincidência** mostra se a empresa voltou a ser autuada em até 3 anos, pelo tempo desde a última autuação, por região, por estado e por ano.
 
 ## Interatividade
 
